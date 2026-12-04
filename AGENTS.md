@@ -47,7 +47,20 @@ Do not silently introduce a new service, database engine, broker, cache, search 
 
 ## Verification
 
-Run the smallest relevant verification and expand with the risk of the change. The full baseline is:
+Ordinary code tasks build affected components and run targeted unit tests against accepted prerequisites.
+Reuse passing evidence while its code, dependencies and configuration remain unchanged. Documentation-only
+changes need document checks without runtime builds. Add tests when existing coverage does not establish the
+changed behavior; command recipes alone do not require another test run.
+
+At a feature push or pull-request checkpoint, offer existing targeted evidence, a full build with unit tests,
+or full build/unit tests plus extended CI. Record the choice, tested head/base, dependency identities, scope
+and result in the existing task or process log. Honor the existing choice for unchanged tested inputs.
+Automatic GitHub CI builds changed components and runs identifiable related tests; missing associations need
+worker evidence. Manual CI dispatch offers `targeted`, `full-unit` (Maven package and all frontend tests/build),
+and `extended` (also Maven verify analysis/format/contracts). Documentation-only changes skip runtime jobs.
+Use `gh workflow run ci.yml --ref <branch> -f verification=<level> -f base=<published-base>` after the choice.
+
+The full extended baseline below is a command recipe, not a requirement for every task:
 
 ```bash
 ./mvnw verify

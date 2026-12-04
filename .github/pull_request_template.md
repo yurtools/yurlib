@@ -12,8 +12,9 @@ Closes #
 
 ## Verification
 
-- [ ] Relevant tests pass locally
-- [ ] Static and architecture checks pass
+- [ ] Relevant build/targeted test evidence is recorded for this head and its prerequisites
+- Verification choice: targeted evidence / full build and units / extended CI
+- Broader checks deferred or requested (with reason):
 - [ ] Contracts and migrations are updated when applicable
 - [ ] Documentation is updated when applicable
 - [ ] The active `docs/logs/` entry is updated
