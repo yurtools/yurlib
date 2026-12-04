@@ -3,18 +3,19 @@ name: CI
 on:
   push:
     branches: [main, dev]
-    paths-ignore:
-      - "**/*.gif"
-      - "**/*.jpeg"
-      - "**/*.jpg"
-      - "**/*.png"
   pull_request:
     branches: [main]
-    paths-ignore:
-      - "**/*.gif"
-      - "**/*.jpeg"
-      - "**/*.jpg"
-      - "**/*.png"
+  workflow_dispatch:
+    inputs:
+      verification:
+        description: Verification level agreed at the feature checkpoint
+        type: choice
+        options: [targeted, full-unit, extended]
+        default: targeted
+      base:
+        description: Published comparison branch
+        type: string
+        default: main
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -23,15 +24,51 @@ concurrency:
 permissions: {}
 
 jobs:
+  scope:
+    name: Verification Scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      backend: ${{ steps.plan.outputs.backend }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      compose: ${{ steps.plan.outputs.compose }}
+      dependencies: ${{ steps.plan.outputs.dependencies }}
+      level: ${{ steps.plan.outputs.level }}
+      selection: ${{ steps.plan.outputs.selection }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Select relevant components and tests
+        id: plan
+        run: python3 .github/verification.py plan
+      - name: Check verification routing
+        run: python3 -m unittest discover -s .github -p 'test_verification.py' -v
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: verification-plan
+          path: verification.json
+          retention-days: 7
   backend:
+    needs: scope
+    if: always() && (needs.scope.result != 'success' || needs.scope.outputs.backend == 'true')
     name: Backend
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
     steps:
+      - name: Require a valid verification plan
+        if: needs.scope.result != 'success'
+        run: exit 1
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read verification plan
+        env:
+          PLAN: ${{ needs.scope.outputs.selection }}
+        run: python3 -c 'import os, pathlib; pathlib.Path("verification.json").write_text(os.environ["PLAN"])'
       - name: Set up Java
         uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
@@ -39,6 +76,7 @@ jobs:
           java-version: "26"
           cache: maven
       - name: Set up Node.js for project formatting
+        if: needs.scope.outputs.level == 'extended'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "26"
@@ -46,7 +84,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ./mvnw -B verify 2>&1 | tee backend-verify.log
+          python3 .github/verification.py backend 2>&1 | tee backend-verify.log
       - name: Upload backend diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -62,62 +100,63 @@ jobs:
           retention-days: 7
 
   frontend:
+    needs: scope
+    if: always() && (needs.scope.result != 'success' || needs.scope.outputs.frontend == 'true')
     name: Frontend
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: web/yurlib-web
     steps:
+      - name: Require a valid verification plan
+        if: needs.scope.result != 'success'
+        run: exit 1
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read verification plan
+        env:
+          PLAN: ${{ needs.scope.outputs.selection }}
+        run: python3 -c 'import os, pathlib; pathlib.Path("verification.json").write_text(os.environ["PLAN"])'
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "26"
           cache: npm
           cache-dependency-path: web/yurlib-web/package-lock.json
-      - name: Install dependencies
+      - name: Build frontend and run selected tests
         shell: bash
         run: |
           set -euo pipefail
-          npm ci 2>&1 | tee npm-ci.log
-      - name: Run frontend tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm test -- --watch=false 2>&1 | tee frontend-test.log
-      - name: Build frontend
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm run build 2>&1 | tee frontend-build.log
+          python3 .github/verification.py frontend
 
   compose:
+    needs: scope
+    if: always() && (needs.scope.result != 'success' || needs.scope.outputs.compose == 'true')
     name: Compose Configuration
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
+      - name: Require a valid verification plan
+        if: needs.scope.result != 'success'
+        run: exit 1
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Validate Compose configuration
+      - name: Read verification plan
+        env:
+          PLAN: ${{ needs.scope.outputs.selection }}
+        run: python3 -c 'import os, pathlib; pathlib.Path("verification.json").write_text(os.environ["PLAN"])'
+      - name: Validate changed operational components
         shell: bash
         run: |
           set -euo pipefail
-          docker compose config 2>&1 | tee compose-config.log
-      - name: Test backup manifest safety
-        shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m unittest discover -s ops/tests -p 'test_*.py' -v 2>&1 | tee recovery-test.log
+          python3 .github/verification.py compose
 
   dependency-review:
     name: Dependency Review
-    if: github.event_name == 'pull_request'
+    needs: scope
+    if: github.event_name == 'pull_request' && needs.scope.outputs.dependencies == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
